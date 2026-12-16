@@ -1,8 +1,11 @@
 name: Build CV and deploy site to Github Pages
 
-# run when a commit is pushed to "source" branch
+# Validate pull requests and deploy only from the source branch.
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - source
   push:
     branches:
       - source
@@ -78,7 +81,7 @@ jobs:
     - name: Setup Hugo
       uses: peaceiris/actions-hugo@v3
       with:
-        hugo-version: 'latest'
+        hugo-version: '0.172.3'
         extended: true
 
     - name: Update Hugo Modules
@@ -87,22 +90,38 @@ jobs:
     - name: Setup Node
       uses: actions/setup-node@v4
       with:
-        node-version: 20
+        node-version: 24
+
+    - name: Install Dart Sass
+      env:
+        DART_SASS_VERSION: '1.109.0'
+      run: |
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" \
+          --output "${RUNNER_TEMP}/dart-sass.tar.gz"
+        tar -xzf "${RUNNER_TEMP}/dart-sass.tar.gz" -C "${RUNNER_TEMP}"
+        echo "${RUNNER_TEMP}/dart-sass" >> "${GITHUB_PATH}"
 
     - name: Install node modules
       run: |
         hugo mod npm pack
-        npm install
+        # Toha's source linter is not used to build the site.
+        npm pkg delete --workspace packages/hugoautogen \
+          devDependencies.eslint devDependencies.eslint-config-prettier \
+          devDependencies.eslint-config-standard devDependencies.eslint-plugin-import \
+          devDependencies.eslint-plugin-n devDependencies.eslint-plugin-no-jquery \
+          devDependencies.eslint-plugin-promise
+        npm install --no-audit
 
-    - name: Fix vulnerabilities in the npm packages
-      run: npm audit fix --force
+    - name: Audit npm packages used by the build
+      run: npm audit
 
     - name: Build Hugo
       run: hugo --minify
 
     # push the generated content into the `main` branch.
     - name: Deploy
-      if: github.ref == 'refs/heads/source'
+      if: github.event_name != 'pull_request' && github.ref == 'refs/heads/source'
       uses: peaceiris/actions-gh-pages@v4
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
